@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Unit tests (includes the Python vs browser-script parity check)
+        run: python -m unittest discover -s tests -t . -v
+      - name: Install and run the command
+        run: |
+          pip install .
+          context-compactor --version
+      - name: Example chat fits a 700 token budget and keeps its facts
+        run: |
+          context-compactor compact examples/support-agent-chat.json --budget 700 \
+            --pin "closing that card" --check ORD-40117 --check '$189' --check "March 15" \
+            --check dana.w@example.com --check 4417 --check "V6B 2W9" --check '$500' --check RF-7720
+      - name: A budget the protected messages cannot meet must exit 1
+        run: |
+          set +e
+          context-compactor compact examples/support-agent-chat.json --budget 40 > /dev/null
+          [ $? -eq 1 ] || { echo "expected exit 1"; exit 1; }

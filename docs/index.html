@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>context-compactor demo</title>
+<meta name="description" content="Shrink a long chat history to a token budget and see what was kept. Runs in your browser, no model, no network.">
+<style>
+:root {
+  --bg: #0d1117; --panel: #151b23; --line: #263040; --fg: #e6edf3; --muted: #9aa7b4;
+  --accent: #f5b942; --ok: #5ee0a0; --bad: #ff7b72;
+  --protected: #6aa9ff; --kept: #8a949e; --truncated: #f5b942; --duplicate: #ff7b72; --summarized: #b48cff; --summary: #5ee0a0;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 24px max(16px, env(safe-area-inset-left, 0px)) 48px; }
+h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+.lead { color: var(--muted); margin: 0 0 6px; max-width: 70ch; }
+.note { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 2px 12px; font-size: 13px; color: var(--accent); margin: 8px 0 20px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; min-width: 0; }
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+label b { color: var(--fg); font-variant-numeric: tabular-nums; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+textarea { width: 100%; background: #0b0f14; color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; }
+textarea:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button { background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.stat { font-variant-numeric: tabular-nums; }
+.stat .n { font-size: 24px; font-weight: 650; }
+.stat .l { font-size: 12px; color: var(--muted); }
+.fit-yes { color: var(--ok); } .fit-no { color: var(--bad); }
+.bar { position: relative; height: 14px; background: #0b0f14; border: 1px solid var(--line); border-radius: 7px; margin: 6px 0; overflow: hidden; }
+.bar > i { display: block; height: 100%; }
+.bar.before > i { background: #55606d; }
+.bar.after > i { background: var(--accent); }
+.bar .limit { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--fg); }
+.barlabel { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+.strip { display: flex; gap: 2px; height: 34px; margin: 6px 0 8px; }
+.strip div { min-width: 5px; border-radius: 3px; background: var(--kept); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; background: var(--c); }
+.s-protected { --c: var(--protected); } .s-kept { --c: var(--kept); } .s-truncated { --c: var(--truncated); }
+.s-duplicate { --c: var(--duplicate); } .s-summarized { --c: var(--summarized); } .s-summary { --c: var(--summary); }
+.strip .s-protected { background: var(--protected); } .strip .s-kept { background: var(--kept); } .strip .s-truncated { background: var(--truncated); }
+.strip .s-duplicate { background: var(--duplicate); } .strip .s-summarized { background: var(--summarized); }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 800px) { .cols { grid-template-columns: 1fr; } }
+.list { max-height: 560px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.msg { border: 1px solid var(--line); border-left: 4px solid var(--c, var(--kept)); border-radius: 6px; padding: 6px 10px; background: #0f151c; min-width: 0; }
+.msg .meta { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.msg .meta em { font-style: normal; color: var(--c, var(--muted)); }
+.msg .txt { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; max-height: 4.8em; overflow: hidden; }
+.msg.open .txt { max-height: none; }
+.msg { cursor: pointer; }
+.facts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.facts li { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 13px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.facts .k { border-color: #2c6b4a; color: var(--ok); } .facts .l { border-color: #7a3a36; color: var(--bad); }
+.steps { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
+.err { color: var(--bad); font-size: 13px; margin-top: 6px; min-height: 1.2em; }
+footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
+a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>context-compactor</h1>
+  <p class="lead">Long chat histories blow past token limits. Drag the budget down and watch what gets cut, what gets summarized, and which facts survive.</p>
+  <span class="note">Simulated demo: made-up chat, no model, no network. Same algorithm as the Python package.</span>
+
+  <section class="panel" aria-label="Controls">
+    <div class="controls">
+      <div>
+        <label for="budget">Token budget: <b id="budgetVal"></b></label>
+        <input id="budget" type="range" min="150" max="4500" step="10" value="700">
+      </div>
+      <div>
+        <label for="keepLast">Always keep the last N messages: <b id="keepVal"></b></label>
+        <input id="keepLast" type="range" min="0" max="10" step="1" value="4">
+      </div>
+      <div>
+        <label for="pins">Pin patterns, one regex per line (never compacted)</label>
+        <textarea id="pins" rows="2" spellcheck="false">closing that card</textarea>
+      </div>
+      <div>
+        <label for="facts">Facts that must survive, one per line</label>
+        <textarea id="facts" rows="8" spellcheck="false">ORD-40117
+$189
+March 15
+dana.w@example.com
+4417
+V6B 2W9
+$500
+RF-7720</textarea>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Result">
+    <div class="stats">
+      <div class="stat"><div class="n" id="sBefore"></div><div class="l">tokens before</div></div>
+      <div class="stat"><div class="n" id="sAfter"></div><div class="l">tokens after</div></div>
+      <div class="stat"><div class="n" id="sFit"></div><div class="l">fits the budget</div></div>
+      <div class="stat"><div class="n" id="sMsgs"></div><div class="l">messages before to after</div></div>
+    </div>
+    <div class="barlabel"><span>before</span><span id="lblBefore"></span></div>
+    <div class="bar before"><i id="barBefore"></i><span class="limit" id="limBefore"></span></div>
+    <div class="barlabel"><span>after</span><span id="lblAfter"></span></div>
+    <div class="bar after"><i id="barAfter"></i><span class="limit" id="limAfter"></span></div>
+    <h2 style="margin-top:14px">Every message, sized by tokens</h2>
+    <div class="strip" id="strip" role="img" aria-label="One block per message, colored by what happened to it"></div>
+    <div class="legend">
+      <span class="s-protected">protected</span><span class="s-kept">kept</span><span class="s-truncated">cut short</span>
+      <span class="s-duplicate">dropped as duplicate</span><span class="s-summarized">folded into summary</span>
+    </div>
+    <h2 style="margin-top:14px">Steps</h2>
+    <ol class="steps" id="steps"></ol>
+    <h2 style="margin-top:14px">Facts</h2>
+    <ul class="facts" id="factList"></ul>
+  </section>
+
+  <div class="cols">
+    <section class="panel"><h2>Before</h2><div class="list" id="listBefore"></div></section>
+    <section class="panel"><h2>After</h2><div class="list" id="listAfter"></div></section>
+  </div>
+
+  <section class="panel">
+    <h2>Chat JSON (edit it, or paste your own)</h2>
+    <textarea id="chat" rows="8" spellcheck="false" aria-label="Chat history as JSON"></textarea>
+    <div class="row"><button id="reset" type="button">Reset to the example chat</button></div>
+    <div class="err" id="err" role="status"></div>
+  </section>
+
+  <footer>
+    Token counts are estimates (one token per four characters), not a real tokenizer. The summary is extractive: it keeps the highest-scoring sentences, it does not write new text. Read the README's Honest limits before relying on it.
+  </footer>
+</main>
+
+<!--EXAMPLE-->
+<script type="application/json" id="example">[{"role":"system","content":"You are the support agent for Northwind Outfitters. Never refund more than $500 without manager approval. Always confirm the order number before acting."},{"role":"user","content":"Hi, I'm Dana Whitfield, customer CUS-8841. My jacket from order ORD-40117 arrived with a broken zipper. I want a refund."},{"role":"assistant","content":"Sorry about the zipper, Dana. Let me pull up your orders."},{"role":"tool","content":"{\n \"customer\": \"CUS-8841\",\n \"orders\": [\n  {\n   \"order_id\": \"ORD-40100\",\n   \"sku\": \"SKU-200\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40101\",\n   \"sku\": \"SKU-201\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40102\",\n   \"sku\": \"SKU-202\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40103\",\n   \"sku\": \"SKU-203\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40104\",\n   \"sku\": \"SKU-204\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40105\",\n   \"sku\": \"SKU-205\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40106\",\n   \"sku\": \"SKU-206\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40107\",\n   \"sku\": \"SKU-207\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40108\",\n   \"sku\": \"SKU-208\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40109\",\n   \"sku\": \"SKU-209\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40110\",\n   \"sku\": \"SKU-210\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40111\",\n   \"sku\": \"SKU-211\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40112\",\n   \"sku\": \"SKU-212\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40113\",\n   \"sku\": \"SKU-213\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40114\",\n   \"sku\": \"SKU-214\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40115\",\n   \"sku\": \"SKU-215\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40116\",\n   \"sku\": \"SKU-216\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40117\",\n   \"sku\": \"SKU-200\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40118\",\n   \"sku\": \"SKU-201\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40119\",\n   \"sku\": \"SKU-202\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40120\",\n   \"sku\": \"SKU-203\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40121\",\n   \"sku\": \"SKU-204\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40122\",\n   \"sku\": \"SKU-205\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40123\",\n   \"sku\": \"SKU-206\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40124\",\n   \"sku\": \"SKU-207\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40125\",\n   \"sku\": \"SKU-208\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40126\",\n   \"sku\": \"SKU-209\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40127\",\n   \"sku\": \"SKU-210\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40128\",\n   \"sku\": \"SKU-211\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40129\",\n   \"sku\": \"SKU-212\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40130\",\n   \"sku\": \"SKU-213\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40131\",\n   \"sku\": \"SKU-214\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40132\",\n   \"sku\": \"SKU-215\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40133\",\n   \"sku\": \"SKU-216\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40134\",\n   \"sku\": \"SKU-200\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40135\",\n   \"sku\": \"SKU-201\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40136\",\n   \"sku\": \"SKU-202\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40137\",\n   \"sku\": \"SKU-203\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40138\",\n   \"sku\": \"SKU-204\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40139\",\n   \"sku\": \"SKU-205\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-4\"\n  }\n ]\n}","name":"lookup_orders"},{"role":"assistant","content":"Found it. ORD-40117 was delivered on March 4 and the jacket cost $189. Do you want a refund or a replacement?"},{"role":"user","content":"Refund please. Also I need it processed before the 15th because I'm closing that card."},{"role":"assistant","content":"Understood, refund before March 15. Let me check the policy."},{"role":"tool","content":"POLICY_TEXT: Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. Refunds on defective items are allowed within 60 days. ","name":"get_policy"},{"role":"assistant","content":"You're inside the 60 day window, so this qualifies."},{"role":"user","content":"Great. How long will it take to show up?"},{"role":"assistant","content":"Usually 3 to 5 business days after we issue it."},{"role":"user","content":"How long will it take to show up?"},{"role":"assistant","content":"Usually 3 to 5 business days after we issue it."},{"role":"user","content":"Ok. Also do you ship to Canada? My sister wants the same jacket."},{"role":"assistant","content":"Yes, we ship to Canada. Delivery is 7 to 10 business days and duties are paid by the buyer."},{"role":"user","content":"Fine. Her postal code is V6B 2W9 if you need it later."},{"role":"assistant","content":"Noted. Back to your refund: I will issue $189 to the original card ending 4417."},{"role":"tool","content":"{\n \"customer\": \"CUS-8841\",\n \"orders\": [\n  {\n   \"order_id\": \"ORD-40100\",\n   \"sku\": \"SKU-200\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40101\",\n   \"sku\": \"SKU-201\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40102\",\n   \"sku\": \"SKU-202\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40103\",\n   \"sku\": \"SKU-203\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40104\",\n   \"sku\": \"SKU-204\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40105\",\n   \"sku\": \"SKU-205\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40106\",\n   \"sku\": \"SKU-206\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40107\",\n   \"sku\": \"SKU-207\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40108\",\n   \"sku\": \"SKU-208\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40109\",\n   \"sku\": \"SKU-209\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40110\",\n   \"sku\": \"SKU-210\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40111\",\n   \"sku\": \"SKU-211\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40112\",\n   \"sku\": \"SKU-212\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40113\",\n   \"sku\": \"SKU-213\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40114\",\n   \"sku\": \"SKU-214\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40115\",\n   \"sku\": \"SKU-215\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40116\",\n   \"sku\": \"SKU-216\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40117\",\n   \"sku\": \"SKU-200\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40118\",\n   \"sku\": \"SKU-201\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40119\",\n   \"sku\": \"SKU-202\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40120\",\n   \"sku\": \"SKU-203\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40121\",\n   \"sku\": \"SKU-204\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40122\",\n   \"sku\": \"SKU-205\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40123\",\n   \"sku\": \"SKU-206\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40124\",\n   \"sku\": \"SKU-207\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40125\",\n   \"sku\": \"SKU-208\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40126\",\n   \"sku\": \"SKU-209\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40127\",\n   \"sku\": \"SKU-210\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40128\",\n   \"sku\": \"SKU-211\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40129\",\n   \"sku\": \"SKU-212\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40130\",\n   \"sku\": \"SKU-213\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40131\",\n   \"sku\": \"SKU-214\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40132\",\n   \"sku\": \"SKU-215\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40133\",\n   \"sku\": \"SKU-216\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40134\",\n   \"sku\": \"SKU-200\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40135\",\n   \"sku\": \"SKU-201\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-4\"\n  },\n  {\n   \"order_id\": \"ORD-40136\",\n   \"sku\": \"SKU-202\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-1\"\n  },\n  {\n   \"order_id\": \"ORD-40137\",\n   \"sku\": \"SKU-203\",\n   \"qty\": 2,\n   \"status\": \"delivered\",\n   \"warehouse\": \"WH-2\"\n  },\n  {\n   \"order_id\": \"ORD-40138\",\n   \"sku\": \"SKU-204\",\n   \"qty\": 3,\n   \"status\": \"pending\",\n   \"warehouse\": \"WH-3\"\n  },\n  {\n   \"order_id\": \"ORD-40139\",\n   \"sku\": \"SKU-205\",\n   \"qty\": 1,\n   \"status\": \"shipped\",\n   \"warehouse\": \"WH-4\"\n  }\n ]\n}","name":"lookup_orders"},{"role":"user","content":"Wait, I also got a pair of gloves in ORD-40122 that don't fit. Can you refund those too? They were $64."},{"role":"assistant","content":"Yes. Together that is $253, under the $500 limit, so no manager approval is needed."},{"role":"user","content":"Perfect. One more thing: please email the receipt to dana.w@example.com, not my old address."},{"role":"assistant","content":"Done, the receipt will go to dana.w@example.com."},{"role":"tool","content":"AUDIT_LOG: event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; event=refund_check ok=true; ","name":"audit"},{"role":"user","content":"Thanks. Can you also tell me the status of ORD-40131?"},{"role":"assistant","content":"ORD-40131 is pending in warehouse WH-3 and should ship Friday."},{"role":"user","content":"Ok. Go ahead and issue both refunds now."},{"role":"assistant","content":"Issuing the $189 and $64 refunds now."},{"role":"tool","content":"{\"refund_id\": \"RF-7720\", \"amount\": 189.00, \"status\": \"ok\"}","name":"issue_refund"},{"role":"tool","content":"{\"refund_id\": \"RF-7721\", \"amount\": 64.00, \"status\": \"ok\"}","name":"issue_refund"},{"role":"assistant","content":"Both refunds are issued: RF-7720 for $189 and RF-7721 for $64. They will arrive by March 11."},{"role":"user","content":"Awesome. Is there anything I need to do with the broken jacket?"},{"role":"assistant","content":"No, you can keep it or recycle it. We do not need it back."},{"role":"user","content":"Thanks, that's all."},{"role":"assistant","content":"You're welcome, Dana. Anything else I can help with today?"}]</script>
+<!--/EXAMPLE-->
+<script src="compactor.js"></script>
+<script>
+(function () {
+  var CC = window.ContextCompactor;
+  var example = JSON.parse(document.getElementById('example').textContent);
+  var $ = function (id) { return document.getElementById(id); };
+  var chat = example;
+  var nf = new Intl.NumberFormat('en-US');
+
+  function lines(id) {
+    return $(id).value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+  }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+
+  function renderList(node, items) {
+    clear(node);
+    items.forEach(function (it) {
+      var box = el('div', 'msg s-' + it.state + (it.state === 'summary' ? ' open' : ''));
+      box.tabIndex = 0;
+      var meta = el('div', 'meta');
+      meta.appendChild(el('span', '', it.role + ' \u00b7 ' + nf.format(it.tokens) + ' tok'));
+      meta.appendChild(el('em', '', it.label));
+      box.appendChild(meta);
+      box.appendChild(el('div', 'txt', it.text));
+      var toggle = function () { box.classList.toggle('open'); };
+      box.addEventListener('click', toggle);
+      box.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+      node.appendChild(box);
+    });
+  }
+
+  var LABEL = { protected: 'protected', kept: 'kept', truncated: 'cut short', duplicate: 'dropped (duplicate)', summarized: 'folded into summary', summary: 'summary' };
+
+  function render() {
+    var budget = +$('budget').value, keep = +$('keepLast').value;
+    $('budgetVal').textContent = nf.format(budget);
+    $('keepVal').textContent = keep;
+    var res;
+    try {
+      res = CC.compact(chat, budget, { keep_last: keep, pins: lines('pins'), checks: lines('facts') });
+    } catch (e) {
+      $('err').textContent = e.message; $('err').dataset.kind = 'compact';
+      return;
+    }
+    if ($('err').dataset.kind === 'compact') { $('err').textContent = ''; $('err').dataset.kind = ''; }
+    var r = res.report;
+    $('sBefore').textContent = nf.format(r.before_tokens);
+    $('sAfter').textContent = nf.format(r.after_tokens);
+    var fit = $('sFit'); fit.textContent = r.fits ? 'yes' : 'no'; fit.className = 'n ' + (r.fits ? 'fit-yes' : 'fit-no');
+    $('sMsgs').textContent = r.before_messages + ' \u2192 ' + r.after_messages;
+    var scale = Math.max(r.before_tokens, r.budget, 1) * 1.02;
+    $('barBefore').style.width = (r.before_tokens / scale * 100) + '%';
+    $('barAfter').style.width = (r.after_tokens / scale * 100) + '%';
+    $('limBefore').style.left = (r.budget / scale * 100) + '%';
+    $('limAfter').style.left = (r.budget / scale * 100) + '%';
+    $('lblBefore').textContent = nf.format(r.before_tokens) + ' tokens';
+    $('lblAfter').textContent = nf.format(r.after_tokens) + ' of ' + nf.format(r.budget) + ' allowed';
+
+    var strip = $('strip'); clear(strip);
+    r.messages.forEach(function (m) {
+      var b = el('div', 's-' + m.state);
+      b.style.flex = m.tokens + ' 1 0';
+      b.title = '#' + (m.index + 1) + ' ' + m.role + ', ' + m.tokens + ' tokens: ' + LABEL[m.state];
+      strip.appendChild(b);
+    });
+
+    var steps = $('steps'); clear(steps);
+    if (!r.steps.length) steps.appendChild(el('li', '', 'Nothing to do: it already fits.'));
+    r.steps.forEach(function (s) {
+      var text = { dedupe: 'Dropped ' + s.messages + ' duplicate message(s)', truncate: 'Cut ' + s.messages + ' long tool output(s)',
+        summarize: 'Folded ' + s.messages + ' old message(s) into one summary' }[s.name];
+      steps.appendChild(el('li', '', text + ' (saved ' + nf.format(s.saved_tokens) + ' tokens)'));
+    });
+    if (!r.fits) steps.appendChild(el('li', '', 'Protected messages alone are over the budget, so nothing more can be cut.'));
+
+    var facts = $('factList'); clear(facts);
+    r.facts.kept.forEach(function (f) { facts.appendChild(el('li', 'k', '\u2713 ' + f)); });
+    r.facts.lost.forEach(function (f) { facts.appendChild(el('li', 'l', '\u2717 ' + f + ' (lost)')); });
+    if (!r.facts.kept.length && !r.facts.lost.length) facts.appendChild(el('li', '', 'No facts listed'));
+
+    renderList($('listBefore'), chat.map(function (m, i) {
+      var st = r.messages[i].state;
+      return { role: m.role, tokens: r.messages[i].tokens, state: st, label: LABEL[st], text: m.content };
+    }));
+    var out = res.messages, k = 0, placed = false, kept = 0, items = [];
+    r.messages.forEach(function (m) { if (m.state === 'protected' || m.state === 'kept' || m.state === 'truncated') kept++; });
+    var hasSummary = out.length === kept + 1;
+    r.messages.forEach(function (m) {
+      if (m.state === 'duplicate') return;
+      if (m.state === 'summarized') {
+        if (!placed && hasSummary) { var sm = out[k++]; items.push({ role: sm.role, tokens: CC.messageTokens(sm), state: 'summary', label: LABEL.summary, text: sm.content }); }
+        placed = true;
+        return;
+      }
+      var om = out[k++];
+      items.push({ role: om.role, tokens: CC.messageTokens(om), state: m.state, label: LABEL[m.state], text: om.content });
+    });
+    renderList($('listAfter'), items);
+  }
+
+  function setChatText() { $('chat').value = JSON.stringify(chat, null, 1); }
+
+  $('chat').addEventListener('input', function () {
+    try {
+      var data = JSON.parse($('chat').value);
+      if (data && !Array.isArray(data) && Array.isArray(data.messages)) data = data.messages;
+      chat = data;
+      $('err').textContent = ''; $('err').dataset.kind = '';
+      render();
+    } catch (e) {
+      $('err').textContent = 'Not valid JSON yet: ' + e.message; $('err').dataset.kind = 'json';
+    }
+  });
+  $('reset').addEventListener('click', function () { chat = example; setChatText(); $('err').textContent = ''; render(); });
+  ['budget', 'keepLast', 'pins', 'facts'].forEach(function (id) { $(id).addEventListener('input', render); });
+
+  setChatText();
+  render();
+})();
+</script>
+</body>
+</html>

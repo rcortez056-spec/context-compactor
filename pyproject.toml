@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "context-compactor"
+version = "0.1.0"
+description = "Shrink a long AI chat history to a token budget, and check which facts survived."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Ramon Cortez" }]
+keywords = ["ai-agents", "llm", "context-window", "tokens", "chat-history"]
+
+[project.scripts]
+context-compactor = "context_compactor.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["context_compactor*"]
